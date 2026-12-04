@@ -264,7 +264,7 @@ Não habilite logs de corpo, headers ou rastreamento HTTP com credenciais em amb
 
 ## Uso de inteligência artificial
 
-- Ferramentas usadas:
-- Em que etapas:
-- O que foi gerado com apoio de IA:
-- Como revisei e testei:
+- Ferramentas usadas: Codex
+- Em que etapas: Estrutura da arquitetura e organização do código
+- O que foi gerado com apoio de IA: Estrutura da arquitetura e organização do código
+- Como revisei e testei: testei pelos comandos de mvn verify, para compilar, rodar os testes unitarios e de integração. 
