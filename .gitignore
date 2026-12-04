@@ -1,0 +1,21 @@
+# Java e Maven
+target/
+*.class
+*.log
+hs_err_pid*
+# IDEs
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+# Configuração privada
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Sistema operacional
+.DS_Store
+Thumbs.db
