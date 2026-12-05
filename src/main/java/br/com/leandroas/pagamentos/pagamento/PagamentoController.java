@@ -96,6 +96,20 @@ public class PagamentoController {
         return PaginaPagamentosResponse.de(historicoService.buscarHistorico(clienteAutenticado, filtro, paginacao));
     }
 
+    @PostMapping("/{id}/sincronizar")
+    @Operation(summary = "Sincronizar status com o gateway",
+        description = "Consulta somente pagamentos pendentes. Uma falha de consulta preserva o estado.")
+    @ApiResponse(responseCode = "200", description = "Pagamento consultado")
+    @ApiResponse(responseCode = "400", description = "UUID inválido")
+    @ApiResponse(responseCode = "401", description = "X-API-Key ausente ou inválida")
+    @ApiResponse(responseCode = "404", description = "Pagamento inexistente ou pertencente a outro cliente")
+    @ApiResponse(responseCode = "502", description = "Falha na consulta ao gateway; estado preservado")
+    public PagamentoResponse sincronizarStatus(
+        @Parameter(hidden = true) @AuthenticationPrincipal ClienteAutenticado clienteAutenticado,
+        @PathVariable("id") UUID pagamentoId) {
+        return pagamentoService.sincronizarStatus(clienteAutenticado, pagamentoId);
+    }
+
     @GetMapping("/{id}/transacoes")
     @Operation(summary = "Consultar linha do tempo de estados")
     @ApiResponse(responseCode = "200", description = "Transações ordenadas por data e id crescentes")

@@ -26,9 +26,16 @@ server:
     include-message: never
     include-stacktrace: never
 gateway:
-  ativo: ${GATEWAY_ATIVO:juntossefaz}
-  base-url: ${GATEWAY_BASE_URL}
-  api-key: ${GATEWAY_API_KEY}
+  ativo: ${GATEWAY_ATIVO:pagsmile}
+  base-url: ${GATEWAY_BASE_URL:}
+  api-key: ${GATEWAY_API_KEY:}
+pagsmile:
+  base-url: ${PAGSMILE_BASE_URL:https://gateway-test.pagsmile.com}
+  app-id: ${PAGSMILE_APP_ID:}
+  security-key: ${PAGSMILE_SECURITY_KEY:}
+  notify-url: ${PAGSMILE_NOTIFY_URL:https://example.invalid/webhooks/pagsmile}
+  timeout-conexao-ms: ${PAGSMILE_TIMEOUT_CONEXAO_MS:3000}
+  timeout-leitura-ms: ${PAGSMILE_TIMEOUT_LEITURA_MS:10000}
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

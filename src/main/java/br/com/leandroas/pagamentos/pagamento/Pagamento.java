@@ -49,6 +49,12 @@ public class Pagamento {
     @Column(name = "id_gateway", length = 255)
     private String idGateway;
 
+    @Column(name = "prepay_id_gateway", length = 255)
+    private String prepayIdGateway;
+
+    @Column(name = "url_checkout", length = 2048)
+    private String urlCheckout;
+
     @Column(name = "gateway_utilizado", nullable = false, length = 30)
     private String gatewayUtilizado;
 
@@ -78,7 +84,7 @@ public class Pagamento {
     }
 
     public TransacaoPagamento alterarStatus(StatusPagamento novoStatus, String motivo) {
-        if (status != StatusPagamento.PENDENTE || novoStatus == null || novoStatus == status) {
+        if (!permiteTransicao(status, novoStatus)) {
             throw new TransicaoStatusPagamentoInvalidaException(status, novoStatus);
         }
 
@@ -94,8 +100,29 @@ public class Pagamento {
             && Objects.equals(descricao, requisicao.descricao());
     }
 
-    public void atribuirIdGateway(String identificadorExterno) {
-        idGateway = identificadorExterno;
+    public void registrarDadosCheckout(String identificadorExterno, String prepayId, String novaUrlCheckout) {
+        if (identificadorExterno != null) {
+            idGateway = identificadorExterno;
+        }
+        if (prepayId != null) {
+            prepayIdGateway = prepayId;
+        }
+        if (novaUrlCheckout != null) {
+            urlCheckout = novaUrlCheckout;
+        }
+        atualizadoEm = Instant.now();
+    }
+
+    public UUID obterClienteId() {
+        return cliente.getId();
+    }
+
+    public String getPrepayIdGateway() {
+        return prepayIdGateway;
+    }
+
+    public String getUrlCheckout() {
+        return urlCheckout;
     }
 
     public UUID getId() {
@@ -132,5 +159,15 @@ public class Pagamento {
 
     public Instant getAtualizadoEm() {
         return atualizadoEm;
+    }
+
+    private boolean permiteTransicao(StatusPagamento origem, StatusPagamento destino) {
+        if (destino == null || origem == destino) {
+            return false;
+        }
+        if (origem == StatusPagamento.PENDENTE) {
+            return true;
+        }
+        return origem == StatusPagamento.ERRO_INTEGRACAO && destino != StatusPagamento.ERRO_INTEGRACAO;
     }
 }

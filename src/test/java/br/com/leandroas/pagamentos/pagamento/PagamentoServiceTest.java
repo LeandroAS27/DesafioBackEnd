@@ -26,6 +26,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -68,7 +70,8 @@ class PagamentoServiceTest {
         // dado
         prepararNovaCriacao();
         when(gateway.criarCobranca(any(Pagamento.class)))
-            .thenReturn(new ResultadoCobranca("cobranca-teste", StatusPagamento.APROVADO, "Aprovado no teste."));
+            .thenReturn(new ResultadoCobranca("cobranca-teste", StatusPagamento.APROVADO,
+                "Aprovado no teste.", null, null));
 
         // quando
         PagamentoResponse resposta = pagamentoService
@@ -81,7 +84,7 @@ class PagamentoServiceTest {
         verificarHistorico(StatusPagamento.APROVADO);
     }
 
-    // TODO(testes): verificar o commit de ERRO_INTEGRACAO e a idempotência concorrente com PostgreSQL real.
+    // TODO(testes): executar a suíte MockMvc com PostgreSQL e adicionar testes de idempotência concorrente.
     @Test
     void deveRegistrarErroIntegracaoQuandoGatewayFalhar() {
         // dado
@@ -146,6 +149,146 @@ class PagamentoServiceTest {
 
         // então
         assertEquals(StatusPagamento.APROVADO, pagamento.getStatus());
+    }
+
+
+    @Test
+    void deveReenviarCobrancaQuandoPagamentoEstiverComErroIntegracao() {
+        // dado
+        Pagamento pagamento = prepararPagamentoExistenteComErro();
+        when(gateway.criarCobranca(pagamento)).thenReturn(new ResultadoCobranca(
+            "transacao-teste", StatusPagamento.PENDENTE, "Checkout criado.", "prepay-teste",
+            "https://checkout.example.invalid/pedido"));
+
+        // quando
+        PagamentoResponse resposta = pagamentoService
+            .criarPagamento(new ClienteAutenticado(CLIENTE_ID), REQUISICAO, CHAVE_IDEMPOTENCIA);
+
+        // então
+        assertEquals(StatusPagamento.PENDENTE, resposta.status());
+        assertEquals("prepay-teste", resposta.prepayIdGateway());
+        assertEquals("https://checkout.example.invalid/pedido", resposta.urlCheckout());
+        verify(gateway).criarCobranca(pagamento);
+        verificarTransicaoRegistrada(StatusPagamento.ERRO_INTEGRACAO, StatusPagamento.PENDENTE);
+    }
+
+    @Test
+    void deveRegistrarNovoErroQuandoReenvioFalhar() {
+        // dado
+        Pagamento pagamento = prepararPagamentoExistenteComErro();
+        when(gateway.criarCobranca(pagamento)).thenThrow(new FalhaIntegracaoGatewayException());
+
+        // quando
+        assertThrows(FalhaIntegracaoGatewayException.class, () -> pagamentoService
+            .criarPagamento(new ClienteAutenticado(CLIENTE_ID), REQUISICAO, CHAVE_IDEMPOTENCIA));
+
+        // então
+        assertEquals(StatusPagamento.ERRO_INTEGRACAO, pagamento.getStatus());
+        verify(transacaoRepository, times(2)).save(any(TransacaoPagamento.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StatusPagamento.class, names = "ERRO_INTEGRACAO", mode = EnumSource.Mode.EXCLUDE)
+    void devePermitirRetomadaQuandoEstadoAnteriorForErroIntegracao(StatusPagamento destino) {
+        // dado
+        Pagamento pagamento = new Pagamento(cliente, REQUISICAO, CHAVE_IDEMPOTENCIA, GATEWAY_ATIVO);
+        pagamento.alterarStatus(StatusPagamento.ERRO_INTEGRACAO, "Falha no teste.");
+
+        // quando
+        TransacaoPagamento transacao = pagamento.alterarStatus(destino, "Retomada no teste.");
+
+        // então
+        assertEquals(destino, pagamento.getStatus());
+        assertEquals(StatusPagamento.ERRO_INTEGRACAO, transacao.getStatusAnterior());
+    }
+
+    @Test
+    void deveAprovarPagamentoQuandoSincronizacaoRetornarSucesso() {
+        // dado
+        Pagamento pagamento = prepararPagamentoParaSincronizacao();
+        when(gateway.consultarStatus(pagamento.getId().toString())).thenReturn(
+            new ResultadoCobranca("transacao-teste", StatusPagamento.APROVADO, "Consultado.", null, null));
+
+        // quando
+        PagamentoResponse resposta = pagamentoService.sincronizarStatus(new ClienteAutenticado(CLIENTE_ID),
+            pagamento.getId());
+
+        // então
+        assertEquals(StatusPagamento.APROVADO, resposta.status());
+        verificarTransicaoRegistrada(StatusPagamento.PENDENTE, StatusPagamento.APROVADO);
+    }
+
+    @Test
+    void devePreservarEstadoQuandoConsultaFalhar() {
+        // dado
+        Pagamento pagamento = prepararPagamentoParaSincronizacao();
+        when(gateway.consultarStatus(pagamento.getId().toString())).thenThrow(new FalhaIntegracaoGatewayException());
+
+        // quando
+        assertThrows(FalhaIntegracaoGatewayException.class, () ->
+            pagamentoService.sincronizarStatus(new ClienteAutenticado(CLIENTE_ID), pagamento.getId()));
+
+        // então
+        assertEquals(StatusPagamento.PENDENTE, pagamento.getStatus());
+        verifyNoInteractions(transacaoRepository);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = StatusPagamento.class, names = "PENDENTE", mode = EnumSource.Mode.EXCLUDE)
+    void deveIgnorarConsultaQuandoPagamentoNaoEstiverPendente(StatusPagamento status) {
+        // dado
+        Pagamento pagamento = prepararPagamentoParaSincronizacao();
+        pagamento.alterarStatus(status, "Estado do teste.");
+
+        // quando
+        PagamentoResponse resposta = pagamentoService
+            .sincronizarStatus(new ClienteAutenticado(CLIENTE_ID), pagamento.getId());
+
+        // então
+        assertEquals(status, resposta.status());
+        verifyNoInteractions(gateway, transacaoRepository);
+    }
+
+    @Test
+    void devePreservarCheckoutQuandoConsultaRetornarEstadoDesconhecido() {
+        // dado
+        Pagamento pagamento = prepararPagamentoParaSincronizacao();
+        pagamento.registrarDadosCheckout("transacao-teste", "prepay-teste", "https://checkout.example.invalid/pedido");
+        when(gateway.consultarStatus(pagamento.getId().toString()))
+            .thenReturn(new ResultadoCobranca("transacao-teste", null, "Estado não suportado.", null, null));
+
+        // quando
+        PagamentoResponse resposta = pagamentoService
+            .sincronizarStatus(new ClienteAutenticado(CLIENTE_ID), pagamento.getId());
+
+        // então
+        assertEquals(StatusPagamento.PENDENTE, resposta.status());
+        assertEquals("prepay-teste", resposta.prepayIdGateway());
+        assertEquals("https://checkout.example.invalid/pedido", resposta.urlCheckout());
+        verifyNoInteractions(transacaoRepository);
+    }
+
+    private Pagamento prepararPagamentoExistenteComErro() {
+        Pagamento pagamento = new Pagamento(cliente, REQUISICAO, CHAVE_IDEMPOTENCIA, GATEWAY_ATIVO);
+        pagamento.alterarStatus(StatusPagamento.ERRO_INTEGRACAO, "Falha no teste.");
+        when(clienteRepository.buscarAtivoParaCriacao(CLIENTE_ID)).thenReturn(Optional.of(cliente));
+        when(pagamentoRepository.findByClienteIdAndIdempotencyKey(CLIENTE_ID, CHAVE_IDEMPOTENCIA))
+            .thenReturn(Optional.of(pagamento));
+        return pagamento;
+    }
+
+    private Pagamento prepararPagamentoParaSincronizacao() {
+        Pagamento pagamento = new Pagamento(cliente, REQUISICAO, CHAVE_IDEMPOTENCIA, GATEWAY_ATIVO);
+        when(pagamentoRepository.buscarDoClienteParaAtualizacao(pagamento.getId(), CLIENTE_ID))
+            .thenReturn(Optional.of(pagamento));
+        return pagamento;
+    }
+
+    private void verificarTransicaoRegistrada(StatusPagamento anterior, StatusPagamento novo) {
+        ArgumentCaptor<TransacaoPagamento> capturador = ArgumentCaptor.forClass(TransacaoPagamento.class);
+        verify(transacaoRepository).save(capturador.capture());
+        assertEquals(anterior, capturador.getValue().getStatusAnterior());
+        assertEquals(novo, capturador.getValue().getNovoStatus());
     }
 
     private void prepararNovaCriacao() {

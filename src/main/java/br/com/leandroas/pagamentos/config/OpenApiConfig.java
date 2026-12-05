@@ -22,7 +22,7 @@ public class OpenApiConfig {
             .description("Chave do cliente; nunca informar credenciais do gateway.");
         return new OpenAPI()
             .info(new Info().title("API de pagamentos").version("v1")
-                .description("Scaffolding CTM Holdings. Gateway Juntos Se Faz em modo stub local."))
+                .description("Integração com o sandbox da Pagsmile (checkout /trade/create)."))
             .components(new Components().addSecuritySchemes(NOME_ESQUEMA, esquema))
             .addSecurityItem(new SecurityRequirement().addList(NOME_ESQUEMA));
     }

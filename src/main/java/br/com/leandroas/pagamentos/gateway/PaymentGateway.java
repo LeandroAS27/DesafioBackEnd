@@ -8,6 +8,6 @@ public interface PaymentGateway {
     /** Cria uma cobrança ou lança uma falha de integração sem expor credenciais. */
     ResultadoCobranca criarCobranca(Pagamento pagamento);
 
-    /** Consulta o estado externo de uma cobrança já identificada. */
+    /** Consulta uma cobrança; na Pagsmile, recebe o UUID local enviado como out_trade_no. */
     ResultadoCobranca consultarStatus(String idGateway);
 }

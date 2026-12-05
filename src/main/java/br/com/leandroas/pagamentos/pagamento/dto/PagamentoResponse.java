@@ -15,7 +15,9 @@ public record PagamentoResponse(
     @Schema(example = "PENDENTE") StatusPagamento status,
     @Schema(description = "Identificador externo, ausente no stub", example = "cobranca-exemplo", nullable = true)
     String idGateway,
-    @Schema(example = "juntossefaz") String gatewayUtilizado,
+    @Schema(example = "prepay-exemplo", nullable = true) String prepayIdGateway,
+    @Schema(example = "https://checkout.example.invalid/pedido", nullable = true) String urlCheckout,
+    @Schema(example = "pagsmile") String gatewayUtilizado,
     @Schema(example = "2026-12-04T12:00:00Z") Instant criadoEm,
     @Schema(example = "2026-12-04T12:00:00Z") Instant atualizadoEm
 ) {
@@ -23,7 +25,8 @@ public record PagamentoResponse(
     public static PagamentoResponse de(Pagamento pagamento) {
         return new PagamentoResponse(
             pagamento.getId(), pagamento.getValor(), pagamento.getMoeda(), pagamento.getDescricao(),
-            pagamento.getStatus(), pagamento.getIdGateway(), pagamento.getGatewayUtilizado(),
+            pagamento.getStatus(), pagamento.getIdGateway(), pagamento.getPrepayIdGateway(),
+            pagamento.getUrlCheckout(), pagamento.getGatewayUtilizado(),
             pagamento.getCriadoEm(), pagamento.getAtualizadoEm()
         );
     }

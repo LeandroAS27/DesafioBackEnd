@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 @Component
-@ConditionalOnProperty(name = "gateway.ativo", havingValue = "juntossefaz", matchIfMissing = true)
+@ConditionalOnProperty(name = "gateway.ativo", havingValue = "juntossefaz")
 public class JuntosSeFazGateway implements PaymentGateway {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JuntosSeFazGateway.class);
@@ -33,7 +33,7 @@ public class JuntosSeFazGateway implements PaymentGateway {
         LOGGER.info("Chamada ao stub do gateway: pagamentoId={}", pagamento.getId());
         // TODO(gateway): conferir na documentação oficial do sandbox
         // Definir rota, autenticação, payload, limites de tempo, idempotência e mapeamento de erros.
-        return new ResultadoCobranca(null, StatusPagamento.PENDENTE, MENSAGEM_STUB);
+        return new ResultadoCobranca(null, StatusPagamento.PENDENTE, MENSAGEM_STUB, null, null);
     }
 
     @Override

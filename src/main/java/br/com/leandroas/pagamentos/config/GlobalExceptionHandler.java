@@ -42,7 +42,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(FalhaIntegracaoGatewayException.class)
     public ProblemDetail tratarFalhaGateway() {
         return criarProblema(HttpStatus.BAD_GATEWAY, "Falha no gateway",
-            "Pagamento registrado com ERRO_INTEGRACAO. Repita o POST com a mesma Idempotency-Key e o mesmo corpo.");
+            "Falha na comunicação com o gateway. Consulte o pagamento para verificar seu estado.");
     }
 
     @ExceptionHandler(AuthenticationException.class)

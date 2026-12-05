@@ -27,6 +27,7 @@ public class PagamentoService {
     private static final String MENSAGEM_CRIACAO = "Pagamento criado.";
     private static final String MENSAGEM_ESTADO = "Estado retornado pelo gateway.";
     private static final String MENSAGEM_FALHA = "Falha na comunicação com o gateway.";
+    private static final String MENSAGEM_NOVA_TENTATIVA = "Nova tentativa de cobrança.";
 
     private final PagamentoRepository pagamentoRepository;
     private final ClienteRepository clienteRepository;
@@ -69,9 +70,28 @@ public class PagamentoService {
         return PagamentoResponse.de(pagamentoEncontrado);
     }
 
+    @Transactional
+    public PagamentoResponse sincronizarStatus(ClienteAutenticado clienteAutenticado, UUID pagamentoId) {
+        Pagamento pagamento = pagamentoRepository
+            .buscarDoClienteParaAtualizacao(pagamentoId, clienteAutenticado.id())
+            .orElseThrow(PagamentoNaoEncontradoException::new);
+        if (pagamento.getStatus() != StatusPagamento.PENDENTE) {
+            return PagamentoResponse.de(pagamento);
+        }
+        ResultadoCobranca resultado = gateway.consultarStatus(pagamento.getId().toString());
+        validarResultado(resultado);
+        pagamento.registrarDadosCheckout(resultado.idGateway(), resultado.prepayId(), resultado.urlCheckout());
+        atualizarStatusSeNecessario(pagamento, resultado.status());
+        return PagamentoResponse.de(pagamento);
+    }
+
     private PagamentoResponse responderPagamentoExistente(Pagamento pagamento, CriarPagamentoRequest requisicao) {
         if (!pagamento.correspondeA(requisicao)) {
             throw new ConflitoIdempotenciaException();
+        }
+        if (pagamento.getStatus() == StatusPagamento.ERRO_INTEGRACAO) {
+            registrarMudancaDeStatus(pagamento, StatusPagamento.PENDENTE, MENSAGEM_NOVA_TENTATIVA);
+            enviarCobranca(pagamento);
         }
         return PagamentoResponse.de(pagamento);
     }
@@ -91,7 +111,7 @@ public class PagamentoService {
             LOGGER.info("Iniciando chamada ao gateway: pagamentoId={}", pagamento.getId());
             ResultadoCobranca resultado = gateway.criarCobranca(pagamento);
             validarResultado(resultado);
-            pagamento.atribuirIdGateway(resultado.idGateway());
+            pagamento.registrarDadosCheckout(resultado.idGateway(), resultado.prepayId(), resultado.urlCheckout());
             atualizarStatusSeNecessario(pagamento, resultado.status());
         } catch (FalhaIntegracaoGatewayException excecao) {
             registrarMudancaDeStatus(pagamento, StatusPagamento.ERRO_INTEGRACAO, MENSAGEM_FALHA);
@@ -102,13 +122,13 @@ public class PagamentoService {
     }
 
     private void validarResultado(ResultadoCobranca resultado) {
-        if (resultado == null || resultado.status() == null) {
+        if (resultado == null) {
             throw new FalhaIntegracaoGatewayException();
         }
     }
 
     private void atualizarStatusSeNecessario(Pagamento pagamento, StatusPagamento novoStatus) {
-        if (pagamento.getStatus() == novoStatus) {
+        if (novoStatus == null || pagamento.getStatus() == novoStatus) {
             return;
         }
         registrarMudancaDeStatus(pagamento, novoStatus, MENSAGEM_ESTADO);
