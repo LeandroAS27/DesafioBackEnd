@@ -2,7 +2,7 @@
 
 Scaffolding do desafio técnico de Desenvolvedor Back-end Júnior.
 O objetivo é oferecer uma API simples de pagamentos, isolada por cliente e preparada para integrar um gateway.
-Esta entrega deve ser revisada antes da integração HTTP real ou de qualquer publicação.
+A integração com a Pagsmile usa checkout hospedado no sandbox. Revise e valide localmente antes de publicar.
 
 ## Tecnologias e arquitetura
 
@@ -41,12 +41,56 @@ Os comandos abaixo são instruções para execução manual após a revisão.
 
 1. Prepare um banco vazio de desenvolvimento e configure as variáveis descritas abaixo.
 2. Execute `mvn verify` para compilar e validar o projeto.
-3. Execute `mvn spring-boot:run`. O Flyway aplicará V1 e V2 no banco configurado.
+3. Execute `mvn spring-boot:run`. O Flyway aplicará as migrações V1 a V4 no banco configurado.
 4. Cadastre o hash da sua chave no cliente de exemplo, conforme as instruções de segurança.
 5. Acesse `http://localhost:8080/swagger-ui.html` e autentique em **Authorize**.
 6. Consulte `http://localhost:8080/actuator/health`.
 
 O projeto não inclui Maven Wrapper, Docker, Compose ou automações de deploy nesta etapa.
+
+## Testar localmente sem credenciais
+
+O gateway simulado permite testar a API sem credenciais da Pagsmile e sem chamadas HTTP externas.
+O onboarding comercial com CNPJ é o impedimento de acesso ao sandbox neste projeto.
+A [documentação de acesso](https://docs.pagsmile.com/reference/e-com-platform) orienta obter o dashboard
+pelo time comercial e criar um App para receber as credenciais.
+
+Configure o banco e a chave de API do cliente conforme as instruções abaixo. Depois, no PowerShell:
+
+```powershell
+$env:GATEWAY_ATIVO = 'simulado'
+mvn spring-boot:run
+```
+
+As variáveis `PAGSMILE_*` não são necessárias neste modo.
+`.env.example` sugere `GATEWAY_ATIVO=simulado`, mas não é carregado automaticamente;
+sem definir a variável no processo, o padrão do application.yml continua sendo `pagsmile`.
+
+Use o POST de criação e, em seguida, `POST /api/v1/pagamentos/{id}/sincronizar`,
+sempre com a chave de API do cliente. A criação também exige `Idempotency-Key`.
+
+| Centavos | Exemplo | Criação | Sincronização |
+| --- | --- | --- | --- |
+| 00 | 10.00 | PENDENTE | APROVADO |
+| 01 | 10.01 | PENDENTE | RECUSADO |
+| 02 | 10.02 | HTTP 502 e ERRO_INTEGRACAO | A API preserva o erro sem consultar |
+| Outros | 10.03 ou 10.99 | PENDENTE | PENDENTE |
+
+Reenviar um pagamento de centavos 02 com a mesma chave e corpo provoca a mesma falha simulada.
+A consulta do adaptador usa o UUID local e lê o valor salvo no banco, inclusive após reiniciar a aplicação.
+Os identificadores `SIM-...`, o prepay e a URL `https://checkout.simulado.local/...` são fictícios;
+essa URL não abre um checkout real nem faz cobranças.
+O modo continua exigindo PostgreSQL e autenticação por `X-API-Key`.
+
+A V4 permite `simulado` na restrição de gateway do banco, preservando V1, V2 e V3.
+Para voltar ao sandbox real, configure as credenciais e selecione `GATEWAY_ATIVO=pagsmile`.
+Ao trocar de modo, use pagamentos novos para não misturar registros de provedores diferentes.
+
+Teste unitário específico, sem Docker:
+
+```powershell
+mvn test -Dtest=SimuladoPagsmileGatewayTest
+```
 
 ## Banco e variáveis de ambiente
 
@@ -58,9 +102,15 @@ Configure as variáveis no ambiente do processo ou na configuração de execuç�
 | `DB_URL` | URL JDBC do PostgreSQL |
 | `DB_USER` | Usuário do banco |
 | `DB_PASSWORD` | Senha do banco |
-| `GATEWAY_ATIVO` | `juntossefaz` ou `pagsmile`; padrão `juntossefaz` |
-| `GATEWAY_BASE_URL` | URL do sandbox obtida na documentação oficial |
-| `GATEWAY_API_KEY` | Credencial do sandbox obtida com o provedor |
+| `GATEWAY_ATIVO` | `simulado` (exemplo local), `pagsmile` (padrão sem variável) ou `juntossefaz` (stub) |
+| `PAGSMILE_BASE_URL` | Padrão: `https://gateway-test.pagsmile.com` |
+| `PAGSMILE_APP_ID` | App ID obtido no Merchant Dashboard; obrigatório somente no modo pagsmile |
+| `PAGSMILE_SECURITY_KEY` | Security Key do sandbox; obrigatória somente no modo pagsmile |
+| `PAGSMILE_NOTIFY_URL` | URL de notificação; exemplo inválido precisa ser substituído |
+| `PAGSMILE_TIMEOUT_CONEXAO_MS` | Limite de conexão; padrão 3000 ms |
+| `PAGSMILE_TIMEOUT_LEITURA_MS` | Limite de leitura; padrão 10000 ms |
+| `GATEWAY_BASE_URL` | Opcional, somente para o stub Juntos Se Faz |
+| `GATEWAY_API_KEY` | Opcional, somente para o stub Juntos Se Faz |
 | `SERVER_PORT` | Porta HTTP; padrão `8080` |
 
 Exemplo de configuração de desenvolvimento no PowerShell, substituindo os valores:
@@ -69,9 +119,10 @@ Exemplo de configuração de desenvolvimento no PowerShell, substituindo os valo
 $env:DB_URL = 'jdbc:postgresql://localhost:5432/pagamentos?sslmode=disable'
 $env:DB_USER = 'pagamentos_local'
 $env:DB_PASSWORD = 'substitua_por_uma_senha_local'
-$env:GATEWAY_ATIVO = 'juntossefaz'
-$env:GATEWAY_BASE_URL = 'https://sandbox.example.invalid'
-$env:GATEWAY_API_KEY = 'substitua_pela_credencial_do_sandbox'
+$env:GATEWAY_ATIVO = 'pagsmile'
+$env:PAGSMILE_APP_ID = 'substitua_pelo_app_id_do_sandbox'
+$env:PAGSMILE_SECURITY_KEY = 'substitua_pela_security_key_do_sandbox'
+$env:PAGSMILE_NOTIFY_URL = 'https://example.invalid/webhooks/pagsmile'
 $env:SERVER_PORT = '8080'
 ```
 
@@ -85,6 +136,8 @@ As datas usam `Instant`, UTC e `TIMESTAMPTZ`.
 
 - V1 cria `cliente`, `pagamento` e `transacao_pagamento`, com restrições e índices.
 - V2 insere um cliente de demonstração **desativado**, com um marcador de hash de 64 zeros.
+- V3 adiciona `prepay_id_gateway` e `url_checkout` sem alterar as migrações anteriores.
+- V4 permite `simulado` na restrição `ck_pagamento_gateway`.
 - Não existe uma chave de demonstração pronta para autenticar.
 - Não altere migrações já aplicadas; faça mudanças posteriores por novas migrações.
 
@@ -124,49 +177,90 @@ O cliente demonstrativo deve continuar desativado em qualquer ambiente publicado
 
 ## Integração escolhida e fluxo de pagamento
 
-O gateway inicial é o Juntos Se Faz, selecionado por `GATEWAY_ATIVO=juntossefaz`.
-A URL e a credencial são injetadas por ambiente e o `RestClient` fica preparado no adaptador.
-A autenticação HTTP do provedor ainda não foi definida.
+A integração padrão é a Pagsmile, via
+[checkout hospedado](https://docs.pagsmile.com/reference/payin/checkout-page/general).
+A autenticação externa usa Basic com Base64 de `app_id:security_key`; a API local continua usando `X-API-Key`.
+A aplicação interrompe a inicialização se as credenciais estiverem vazias quando `GATEWAY_ATIVO=pagsmile`.
+O Juntos Se Faz continua disponível somente como stub ao selecionar `GATEWAY_ATIVO=juntossefaz`.
 
-**O stub local não realiza HTTP, não gera identificador externo e não confirma uma cobrança.**
-A criação permanece em `PENDENTE`; consultas externas ainda lançam `FalhaIntegracaoGatewayException`.
-Com `GATEWAY_ATIVO=pagsmile`, a criação também lança essa exceção: o segundo adaptador é só um esqueleto.
-Um valor de gateway desconhecido impede o início da aplicação por ausência de uma implementação.
+Para obter credenciais, siga as instruções da
+[documentação do Merchant Dashboard](https://docs.pagsmile.com/reference/e-com-platform):
+o acesso ao dashboard passa pelo time comercial da Pagsmile; depois, crie um App e abra **Config**.
+Não utilize credenciais públicas da documentação no projeto.
 
-Fluxo inicial:
+Fluxo:
 
-1. Autenticar o cliente pelo header `X-API-Key`.
-2. Bloquear a linha do cliente durante a criação e verificar `Idempotency-Key`.
-3. Persistir o pagamento e a entrada inicial da linha do tempo, de status anterior nulo para `PENDENTE`.
-4. Chamar o contrato `PaymentGateway`.
-5. Aplicar o novo estado, quando diferente, e registrar a transação.
-6. Em falha de integração, persistir `ERRO_INTEGRACAO`, registrar a transação e responder 502.
+1. `POST /api/v1/pagamentos` autentica o cliente e verifica a idempotência.
+2. A Pagsmile recebe `POST /trade/create`, com o UUID do pagamento em `out_trade_no`.
+3. A API salva `trade_no`, `prepay_id` e `web_url`, retornando `PENDENTE`.
+4. O cliente abre `urlCheckout` para pagar no checkout hospedado.
+5. `POST /api/v1/pagamentos/{id}/sincronizar` consulta
+   [`/trade/query`](https://docs.pagsmile.com/reference/payin/payin-detail) usando o UUID local.
+6. Uma mudança de status permitida gera uma entrada na linha do tempo.
 
-A política de estados desta base permite somente:
+O campo `idGateway` da resposta armazena `trade_no`.
+Na interface Java, `consultarStatus` recebe o UUID local para consultar `out_trade_no`, conforme o contrato do adaptador.
+A criação não recebe `trade_status` e nunca significa que o pagamento foi aprovado.
+
+O valor aceito pela Pagsmile é de 0.01 a 999999999, enviado como string com duas casas.
+Limites adicionais por método e moeda dependem do App e da documentação do provedor.
+A descrição gera `content` e é truncada em até 128 caracteres para `subject`.
+
+### Estados e sincronização
+
+Mapeamento adotado, com base nos
+[estados do provedor](https://docs.pagsmile.com/reference/payin/data/payin-status):
+
+| Pagsmile | Estado local |
+| --- | --- |
+| INITIAL, PROCESSING, AUTHORIZED | PENDENTE |
+| SUCCESS | APROVADO |
+| REFUSED | RECUSADO |
+| CANCEL, EXPIRED | CANCELADO |
+| Nulo, desconhecido, REFUSE_FAILED, reembolso, disputa ou chargeback | Preserva o estado atual |
+
+Um status desconhecido gera WARN com o nome sanitizado, sem corpo da resposta.
+Internamente, `ResultadoCobranca.status` nulo significa preservar o estado existente.
 
 ```text
-PENDENTE -> APROVADO
-PENDENTE -> RECUSADO
-PENDENTE -> CANCELADO
-PENDENTE -> ERRO_INTEGRACAO
+PENDENTE        -> APROVADO | RECUSADO | CANCELADO | ERRO_INTEGRACAO
+ERRO_INTEGRACAO -> PENDENTE | APROVADO | RECUSADO | CANCELADO
+APROVADO, RECUSADO, CANCELADO -> finais
 ```
 
-Os demais estados são finais nesta etapa. Alterações diretas para o mesmo estado também são inválidas;
-o serviço ignora resultados sem mudança antes de chamar o método de domínio.
-Uma resposta ainda pendente não cria uma transação extra, pois não houve mudança.
+A sincronização chama o gateway somente para pagamentos pendentes.
+Estados finais e `ERRO_INTEGRACAO` são devolvidos sem consulta externa.
+Erro de consulta retorna 502 e preserva o estado e o histórico.
+Consultas simultâneas do mesmo pagamento usam bloqueio no banco para evitar transições duplicadas.
+Um resultado sem mudança não gera transação extra; campos nulos não apagam dados de checkout já salvos.
 
-A persistência do erro depende de `@Transactional(noRollbackFor = FalhaIntegracaoGatewayException.class)`.
-Os testes unitários verificam a mudança e o registro solicitado ao repositório; não comprovam o commit real.
+### Idempotência e reenvio
 
-A restrição única `(cliente_id, idempotency_key)` também existe no banco.
-A mesma chave com o mesmo valor, moeda e descrição devolve o mesmo pagamento sem chamar o gateway novamente.
-Valores decimais numericamente iguais, como 49.9 e 49.90, são equivalentes.
-Outro corpo com a mesma chave retorna 409. O replay retorna 201 e a mesma `Location`.
-Após um 502, repita o mesmo POST com a mesma chave e corpo para obter o pagamento em `ERRO_INTEGRACAO`.
-Não há reenvio automático da cobrança após falha.
+O banco mantém a restrição única `(cliente_id, idempotency_key)`.
+O bloqueio por cliente serializa criações concorrentes.
+A mesma chave com corpo diferente retorna 409; valores como 49.9 e 49.90 são equivalentes.
 
-O bloqueio por cliente é uma escolha simples para este scaffolding; ele serializa todas as criações desse cliente.
-Quando existir HTTP real, a duração da transação e a reconciliação de resultados incertos precisam ser revistas.
+Para pagamento sem erro, repetir o POST com a mesma chave e corpo retorna 201 com o mesmo ID e Location,
+sem chamar novamente o gateway.
+Após `ERRO_INTEGRACAO`, o mesmo POST registra `ERRO_INTEGRACAO -> PENDENTE` e tenta enviar novamente,
+preservando o UUID e o `out_trade_no`.
+Uma nova falha volta para `ERRO_INTEGRACAO`, registra a transação e retorna 502.
+
+Se a Pagsmile retornar `duplicate-out_trade_no`, o adaptador consulta a ordem existente.
+A consulta não recupera a URL do checkout; ela permanece nula se nunca tiver sido salva.
+Não inventamos uma nova URL nem um identificador externo para esse caso.
+
+São tratados erros HTTP, códigos de erro em HTTP 200, timeout, falha de conexão e respostas inválidas.
+O detalhe público não inclui mensagens, corpos ou credenciais retornadas pelo provedor.
+Não há repetição automática em segundo plano.
+
+A chamada HTTP ainda acontece dentro da transação. O `noRollbackFor` da criação preserva o erro e sua transação.
+Retirar o HTTP da transação e implementar reconciliação é um próximo passo.
+Ao trocar o gateway ativo, use um banco de desenvolvimento isolado:
+o serviço usa um único adaptador ativo e não roteia pagamentos antigos entre provedores.
+
+`PAGSMILE_NOTIFY_URL` é enviada ao provedor, mas esta entrega não implementa o receptor de webhooks.
+O endereço `example.invalid` é somente um marcador e não recebe notificações.
 
 ## Endpoints e Swagger UI
 
@@ -183,6 +277,7 @@ Essa chave aceita até 128 caracteres entre letras ASCII, números, ponto, subli
 | GET | `/api/v1/pagamentos/{id}` | 200, 400, 401, 404 |
 | GET | `/api/v1/pagamentos` | 200, 400, 401 |
 | GET | `/api/v1/pagamentos/{id}/transacoes` | 200, 400, 401, 404 |
+| POST | `/api/v1/pagamentos/{id}/sincronizar` | 200, 400, 401, 404, 502 |
 
 Corpo de criação:
 
@@ -216,8 +311,14 @@ Exemplo de erro de validação:
 
 ## Como rodar os testes e as verificações
 
-Os testes desta etapa usam somente Mockito e não precisam de banco nem credenciais.
-Não há testes que inicializam o contexto Spring.
+Os testes de serviço usam Mockito. Os testes do adaptador usam `MockRestServiceServer` e credenciais fictícias.
+A suíte `PagamentoApiMockMvcTest` inicializa o Spring, executa as migrações em PostgreSQL via Testcontainers
+e simula o HTTP externo. Ela precisa de Docker disponível e é pulada automaticamente quando ele não está acessível.
+Nenhum teste chama o sandbox real. O Docker é necessário somente para essa suíte de integração.
+
+`mvn test -Dtest=PagsmileGatewayTest,SimuladoPagsmileGatewayTest,PagamentoServiceTest,HistoricoTransacoesServiceTest`
+executa as suítes sem Docker.
+Confira o relatório de testes pulados; um build verde sem Docker não valida a suíte MockMvc.
 
 ```powershell
 mvn validate
@@ -230,8 +331,9 @@ Os resultados ficam em `target/`, incluindo `target/surefire-reports/`.
 O filtro de exclusões do SpotBugs está vazio; o limiar inicial reporta achados de prioridade alta.
 Esses comandos ainda precisam ser executados pelo responsável pelo projeto.
 
-Cobertura prevista: aprovação, erro de gateway com transação, replay idempotente, conflito de corpo,
-transição inválida, filtros combinados e restrição de consultas ao cliente autenticado.
+Cobertura escrita: checkout, autenticação externa, respostas inválidas, timeout, duplicidade, mapeamento de status,
+reenvio após erro, sincronização, transações persistidas, replay idempotente e isolamento por cliente.
+Os testes adicionados nesta alteração não foram executados pelo agente.
 
 ## Segurança adotada
 
@@ -252,15 +354,24 @@ Não habilite logs de corpo, headers ou rastreamento HTTP com credenciais em amb
 
 ## Decisões e próximos passos
 
-- TODO(gateway): conferir na documentação oficial do sandbox.
-  Existem quatro pontos nos adaptadores: criar e consultar no Juntos Se Faz e no Pagsmile.
-  Confirmar rotas, autenticação, formatos, estados, limites de tempo e idempotência externa antes de implementar HTTP.
+- TODO(gateway): conferir na documentação oficial do sandbox. Permanece nos dois métodos do Juntos Se Faz.
 - TODO(local): cadastrar o hash da própria chave e ativar o cliente somente no banco de desenvolvimento.
-- TODO(testes): validar com PostgreSQL real o commit do erro, as migrações, a concorrência e o isolamento por cliente.
-- TODO(revisao): executar as verificações descritas neste README e revisar a base antes da próxima etapa.
-- Depois da revisão: Docker/Compose, webhooks com assinatura validada e idempotência, reconciliação de estados,
-  deploy com HTTPS e segredos do ambiente, rotação de chaves e conclusão do segundo gateway.
-- O cliente do V2 permanece desativado por padrão e não existe endpoint para cadastrar clientes nesta etapa.
+- TODO(testes): executar todas as suítes, incluindo MockMvc com Docker, e validar a idempotência concorrente.
+- TODO(revisao): executar `mvn validate`, `mvn test` e `mvn verify`; nenhum desses comandos foi executado nesta alteração.
+- Implementar webhook com validação de `Pagsmile-Signature` (HMAC-SHA256) e idempotência,
+  confirmando antes a origem da chave de assinatura e o contrato oficial.
+- Retirar o HTTP da transação; adicionar Docker/Compose, rotação de chaves, reconciliação e deploy com HTTPS.
+- O cliente do V2 permanece desativado por padrão e não existe endpoint de cadastro nesta etapa.
+
+### Pontos não confirmados na documentação
+
+- TODO(doc): confirmar o fuso de `timestamp`; o código usa UTC provisoriamente.
+- TODO(doc): confirmar como simular aprovação e recusa no checkout hospedado do sandbox.
+- TODO(doc): confirmar se a SecretKey do webhook é a mesma `security_key`.
+- TODO(doc): confirmar se o App de sandbox é Global App e requer `regions`; o campo não foi inventado.
+- A [documentação de códigos](https://docs.pagsmile.com/reference/payin/api-code) informa HTTP 200,
+  enquanto exemplos mostram 400. A implementação aceita códigos de erro em ambos;
+  a recuperação de duplicidade considera HTTP 2xx e 400.
 
 ## Uso de inteligência artificial
 
